@@ -96,11 +96,20 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer, baseDir s
 	session.SetStateless(stateless)
 
 	if *skillFlag != "" {
-		session.HandleCommand("/skill " + *skillFlag)
+		if stateless {
+			// Keep one-shot stdout clean; only the final answer belongs there.
+			session.SetOutput(stderr)
+			session.HandleCommand("/skill " + *skillFlag)
+			session.SetOutput(stdout)
+		} else {
+			session.HandleCommand("/skill " + *skillFlag)
+		}
 	}
 
 	if stateless {
-		if *modeFlag == "" {
+		// -mode accepts both session modes (talk|plan|work) and security modes
+		// (auto|copilot); only an explicit talk/plan session mode skips /work.
+		if *modeFlag == "" || *modeFlag == types.ModeAuto || *modeFlag == types.ModeCopilot {
 			session.HandleCommand("/work")
 		}
 		result, err := session.RunTurn(context.Background(), prompt)
@@ -116,16 +125,17 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer, baseDir s
 		fmt.Fprintln(stdout, session.FormatStatusBar())
 		fmt.Fprint(stdout, "> ")
 		line, err := session.ReadLine()
-		if err != nil {
-			if err == io.EOF {
-				fmt.Fprintln(stdout)
-				return 0
-			}
+		eof := err == io.EOF
+		if err != nil && !eof {
 			fmt.Fprintf(stderr, "Gagal membaca input: %v\n", err)
 			return 1
 		}
 		line = strings.TrimSpace(line)
 		if line == "" {
+			if eof {
+				fmt.Fprintln(stdout)
+				return 0
+			}
 			continue
 		}
 
@@ -134,15 +144,24 @@ func execute(args []string, stdin io.Reader, stdout, stderr io.Writer, baseDir s
 			return 0
 		}
 		if handled {
+			if eof {
+				return 0
+			}
 			continue
 		}
 
 		result, err := session.RunTurn(context.Background(), line)
 		if err != nil {
 			fmt.Fprintf(stderr, "Gagal menyelesaikan giliran: %v\n", err)
+			if eof {
+				return 1
+			}
 			continue
 		}
 		fmt.Fprintln(stdout, result)
+		if eof {
+			return 0
+		}
 	}
 }
 

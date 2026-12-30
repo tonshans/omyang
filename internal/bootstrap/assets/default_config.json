@@ -5,7 +5,6 @@
     "local_model_path": "auto",
     "local_host": "127.0.0.1",
     "local_port": 8080,
-    "prompt_cache_path": "./.omyang.prompt.cache",
     "cloud_api_key": "YOUR_GEMINI_API_KEY_HERE",
     "cloud_model": "gemini-2.5-flash",
     "timeout_seconds": 30

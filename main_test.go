@@ -103,6 +103,60 @@ func TestExecuteStatelessUnixPipe(t *testing.T) {
 	assertNoSessionState(t, baseDir)
 }
 
+func TestExecuteStatelessSecurityModeStillEntersWork(t *testing.T) {
+	baseDir := t.TempDir()
+	fake := &fakeEngine{reply: "HASIL_AUTO"}
+	withFakeEngine(t, fake)
+
+	var stdout, stderr bytes.Buffer
+	code := execute([]string{"-mode", "auto", "kerjakan", "tugas"}, strings.NewReader(""), &stdout, &stderr, baseDir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr.String())
+	}
+	if len(fake.calls) != 1 {
+		t.Fatalf("engine harus dipanggil 1 kali, dapat %d", len(fake.calls))
+	}
+	if !strings.Contains(messagesText(fake.calls[0]), "Mode /work:") {
+		t.Errorf("-mode auto harus tetap masuk mode work, prompt: %s", messagesText(fake.calls[0]))
+	}
+}
+
+func TestExecuteStatelessSkillKeepsStdoutClean(t *testing.T) {
+	baseDir := t.TempDir()
+	fake := &fakeEngine{reply: "HANYA_JAWABAN"}
+	withFakeEngine(t, fake)
+
+	var stdout, stderr bytes.Buffer
+	code := execute([]string{"-skill", "termux_api", "tugas"}, strings.NewReader(""), &stdout, &stderr, baseDir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr.String())
+	}
+	if strings.Contains(stdout.String(), "Skill aktif") {
+		t.Errorf("stdout one-shot tidak boleh tercampur pesan skill: %q", stdout.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "HANYA_JAWABAN" {
+		t.Errorf("stdout harus hanya jawaban akhir, dapat: %q", stdout.String())
+	}
+}
+
+func TestExecuteInteractiveProcessesLastLineWithoutNewline(t *testing.T) {
+	baseDir := t.TempDir()
+	fake := &fakeEngine{reply: "JAWABAN_EOF"}
+	withFakeEngine(t, fake)
+
+	var stdout, stderr bytes.Buffer
+	code := execute(nil, strings.NewReader("/mode auto\ntanya terakhir"), &stdout, &stderr, baseDir)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr.String())
+	}
+	if len(fake.calls) != 1 {
+		t.Fatalf("baris terakhir tanpa newline harus diproses, calls=%d", len(fake.calls))
+	}
+	if !strings.Contains(stdout.String(), "JAWABAN_EOF") {
+		t.Errorf("stdout harus memuat jawaban, dapat: %q", stdout.String())
+	}
+}
+
 func TestExecuteInteractiveExits(t *testing.T) {
 	baseDir := t.TempDir()
 	fake := &fakeEngine{reply: "TIDAK_DIPAKAI"}

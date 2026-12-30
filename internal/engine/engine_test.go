@@ -6,10 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"omyang/internal/config"
 	"omyang/internal/types"
@@ -340,6 +343,35 @@ func TestLocalEngineClose(t *testing.T) {
 	}
 }
 
+func TestLocalEngineStartReportsEarlyExit(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "fake-llama")
+	script := "#!/bin/sh\necho 'model file invalid' >&2\nexit 3\n"
+	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
+		t.Fatalf("gagal menulis script uji: %v", err)
+	}
+
+	cfg := &config.Config{Engine: config.EngineSettings{
+		LlamaServerBin: bin,
+		LocalHost:      "127.0.0.1",
+		LocalPort:      1,
+		TimeoutSeconds: 10,
+	}}
+	eng := NewLocalEngine(cfg)
+
+	start := time.Now()
+	err := eng.Start()
+	if err == nil {
+		_ = eng.Close()
+		t.Fatal("Start wajib gagal saat proses keluar sebelum siap")
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Errorf("Start harus mendeteksi exit dini, bukan menunggu timeout: %s", time.Since(start))
+	}
+	if !strings.Contains(err.Error(), "model file invalid") {
+		t.Errorf("error harus memuat stderr proses, dapat: %v", err)
+	}
+}
+
 func TestCloudEngineGenerate(t *testing.T) {
 	var got map[string]any
 
@@ -350,8 +382,11 @@ func TestCloudEngineGenerate(t *testing.T) {
 		if r.URL.Path != "/v1beta/models/gemini-2.5-flash:generateContent" {
 			t.Errorf("path tak terduga: %s", r.URL.Path)
 		}
-		if key := r.URL.Query().Get("key"); key != "test-key" {
-			t.Errorf("query key = %q, want test-key", key)
+		if key := r.URL.Query().Get("key"); key != "" {
+			t.Errorf("api key tidak boleh di query URL, dapat %q", key)
+		}
+		if key := r.Header.Get("x-goog-api-key"); key != "test-key" {
+			t.Errorf("header x-goog-api-key = %q, want test-key", key)
 		}
 		got = decodeBody(t, r)
 		w.Header().Set("Content-Type", "application/json")

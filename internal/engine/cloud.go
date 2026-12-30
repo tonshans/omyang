@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"time"
 
 	"omyang/internal/config"
@@ -54,12 +53,14 @@ func (e *CloudEngine) Generate(ctx context.Context, messages []types.Message, al
 		return nil, fmt.Errorf("gagal menyusun request cloud: %w", err)
 	}
 
-	endpoint := e.baseURL + "/v1beta/models/" + e.model + ":generateContent?key=" + url.QueryEscape(e.apiKey)
+	endpoint := e.baseURL + "/v1beta/models/" + e.model + ":generateContent"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("gagal membuat request cloud: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// Header keeps the key out of URLs, which appear verbatim in transport errors.
+	req.Header.Set("x-goog-api-key", e.apiKey)
 
 	resp, err := e.client.Do(req)
 	if err != nil {

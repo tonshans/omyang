@@ -109,6 +109,33 @@ func TestValidateFillsDefaults(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsInvalidBlockedRegex(t *testing.T) {
+	cfg := &Config{Security: SecuritySettings{BlockedCommandsRegex: []string{"("}}}
+	if err := Validate(cfg); err == nil {
+		t.Error("Validate harus menolak regex blocked_commands_regex yang invalid")
+	}
+}
+
+func TestDiscoverLocalModelResolvesRelativeToBaseDir(t *testing.T) {
+	baseDir := t.TempDir()
+	modelsDir := filepath.Join(baseDir, "models")
+	if err := os.MkdirAll(modelsDir, 0755); err != nil {
+		t.Fatalf("gagal membuat models: %v", err)
+	}
+	modelFile := filepath.Join(modelsDir, "bawaan.gguf")
+	if err := os.WriteFile(modelFile, []byte("dummy"), 0644); err != nil {
+		t.Fatalf("gagal menulis model: %v", err)
+	}
+
+	got, err := DiscoverLocalModel(modelsDir, "./models/bawaan.gguf")
+	if err != nil {
+		t.Fatalf("path relatif terhadap baseDir harus ditemukan: %v", err)
+	}
+	if filepath.Clean(got) != filepath.Clean(modelFile) {
+		t.Errorf("got %q, want %q", got, modelFile)
+	}
+}
+
 func TestValidateRejectsUnknownEnums(t *testing.T) {
 	cases := map[string]*Config{
 		"engine":  {Engine: EngineSettings{ActiveEngine: "bogus"}},

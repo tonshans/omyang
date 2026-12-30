@@ -10,10 +10,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"omyang/internal/types"
 )
+
+// maxReadBytes caps a single read action so a huge file cannot balloon memory;
+// only head/tail survive truncation anyway.
+const maxReadBytes = 10 << 20
 
 // Executor runs Worker tools (read, write, bash) inside the workspace sandbox.
 // shortcut: bash is NOT confined to the workspace (cwd only) and the denylist is
@@ -110,6 +115,16 @@ func (e *Executor) Execute(action string, input string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", fmt.Errorf("gagal membaca file %s: %w", input, err)
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("gagal membaca file %s: path adalah direktori", input)
+		}
+		if info.Size() > maxReadBytes {
+			return "", fmt.Errorf("gagal membaca file %s: ukuran %d byte melebihi batas %d byte; gunakan bash (head/tail) untuk membaca sebagian", input, info.Size(), maxReadBytes)
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return "", fmt.Errorf("gagal membaca file %s: %w", input, err)
@@ -125,6 +140,9 @@ func (e *Executor) Execute(action string, input string) (string, error) {
 		content := ""
 		if len(parts) > 1 {
 			content = parts[1]
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return "", fmt.Errorf("gagal membuat direktori untuk %s: %w", parts[0], err)
 		}
 		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 			return "", fmt.Errorf("gagal menulis file %s: %w", parts[0], err)
@@ -174,7 +192,15 @@ func (e *Executor) executeBash(command string) (string, error) {
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = e.WorkspaceDir
-	// Kill leaves no orphan child holding the pipe open past the timeout.
+	// Own process group so timeout kills children of sh too, not just sh itself.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	// WaitDelay stops waiting for pipes held open by anything that survived Cancel.
 	cmd.WaitDelay = 500 * time.Millisecond
 
 	output, err := cmd.CombinedOutput()

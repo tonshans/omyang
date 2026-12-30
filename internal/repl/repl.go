@@ -114,6 +114,13 @@ func (s *Session) SetStateless(stateless bool) {
 	}
 }
 
+// SetOutput redirects session messages to w; used to keep one-shot stdout clean.
+func (s *Session) SetOutput(w io.Writer) {
+	if w != nil {
+		s.out = w
+	}
+}
+
 // ReadLine reads one line from the interactive input stream.
 func (s *Session) ReadLine() (string, error) {
 	return s.in.ReadString('\n')
@@ -424,7 +431,16 @@ func (s *Session) RunTurn(ctx context.Context, input string) (string, error) {
 	if s.eng == nil {
 		return "", fmt.Errorf("engine belum siap")
 	}
-	return s.runner().RunTurn(ctx, input)
+	result, err := s.runner().RunTurn(ctx, input)
+	if err != nil {
+		return "", err
+	}
+	// A /plan answer becomes the approved plan injected into /work prompts.
+	if s.sessionMode == types.SessionPlan {
+		s.macroMem.SetApprovedPlan(result)
+		s.persist()
+	}
+	return result, nil
 }
 
 // RunWorker executes one sterile worker task.

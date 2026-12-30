@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os/exec"
 	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,6 +28,8 @@ type LocalEngine struct {
 	timeout time.Duration
 	client  *http.Client
 	cmd     *exec.Cmd
+	waitCh  chan error
+	mu      sync.Mutex
 }
 
 // NewLocalEngine menyiapkan klien HTTP lokal tanpa menjalankan subprocess.
@@ -68,15 +72,35 @@ func (e *LocalEngine) Start() error {
 		"--host", e.host,
 		"--port", strconv.Itoa(e.port),
 	)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("gagal menjalankan %s: %w", e.bin, err)
 	}
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
 	e.cmd = cmd
+	e.waitCh = waitCh
 
 	deadline := time.Now().Add(e.timeout)
 	for {
 		if err := e.Health(); err == nil {
 			return nil
+		}
+		// Report early exit (bad model, port in use) instead of waiting out the timeout.
+		select {
+		case exitErr := <-waitCh:
+			e.cmd = nil
+			e.waitCh = nil
+			detail := strings.TrimSpace(stderr.String())
+			if len(detail) > 500 {
+				detail = detail[len(detail)-500:]
+			}
+			if detail != "" {
+				return fmt.Errorf("%s berhenti sebelum siap: %v: %s", e.bin, exitErr, detail)
+			}
+			return fmt.Errorf("%s berhenti sebelum siap: %v", e.bin, exitErr)
+		default:
 		}
 		if time.Now().After(deadline) {
 			_ = e.Close()
@@ -145,23 +169,31 @@ func (e *LocalEngine) Generate(ctx context.Context, messages []types.Message, al
 
 // Close mematikan subprocess secara graceful: SIGTERM, tunggu 3 detik, lalu SIGKILL.
 func (e *LocalEngine) Close() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.cmd == nil || e.cmd.Process == nil {
 		return nil
 	}
 
-	_ = e.cmd.Process.Signal(syscall.SIGTERM)
+	cmd := e.cmd
+	waitCh := e.waitCh
+	if waitCh == nil {
+		// Tests may inject cmd directly without Start's waiter.
+		waitCh = make(chan error, 1)
+		go func() { waitCh <- cmd.Wait() }()
+	}
 
-	done := make(chan error, 1)
-	go func() { done <- e.cmd.Wait() }()
+	_ = cmd.Process.Signal(syscall.SIGTERM)
 
 	select {
-	case <-done:
+	case <-waitCh:
 	case <-time.After(3 * time.Second):
-		_ = e.cmd.Process.Kill()
-		<-done
+		_ = cmd.Process.Kill()
+		<-waitCh
 	}
 
 	e.cmd = nil
+	e.waitCh = nil
 	return nil
 }
 

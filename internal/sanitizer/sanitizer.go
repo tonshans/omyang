@@ -1,6 +1,7 @@
 package sanitizer
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -22,11 +23,12 @@ func TruncateHeadTail(input string, headLen int, tailLen int) string {
 	if tailLen < 0 {
 		tailLen = 0
 	}
-	if len(input) <= headLen+tailLen {
+	runes := []rune(input)
+	if len(runes) <= headLen+tailLen {
 		return input
 	}
-	omitted := len(input) - headLen - tailLen
-	return input[:headLen] + "\n\n[...OUTPUT TRUNCATED (" + strconv.Itoa(omitted) + " chars omitted)...]\n\n" + input[len(input)-tailLen:]
+	omitted := len(runes) - headLen - tailLen
+	return string(runes[:headLen]) + "\n\n[...OUTPUT TRUNCATED (" + strconv.Itoa(omitted) + " chars omitted)...]\n\n" + string(runes[len(runes)-tailLen:])
 }
 
 // CleanToolOutput runs StripANSI, strings.TrimSpace, and TruncateHeadTail on raw tool output.
@@ -36,14 +38,21 @@ func CleanToolOutput(raw string, headLen int, tailLen int) string {
 	return TruncateHeadTail(trimmed, headLen, tailLen)
 }
 
-// ExtractJSON finds the substring from the first '{' to the last '}' in raw.
+// ExtractJSON returns the first valid JSON object found in raw.
 func ExtractJSON(raw string) (string, error) {
-	start := strings.IndexByte(raw, '{')
-	end := strings.LastIndexByte(raw, '}')
-	if start == -1 || end == -1 || start >= end {
-		return "", fmt.Errorf("no valid JSON object found in output")
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '{' {
+			continue
+		}
+		var obj json.RawMessage
+		if err := json.NewDecoder(strings.NewReader(raw[i:])).Decode(&obj); err != nil {
+			continue
+		}
+		if len(obj) > 0 && obj[0] == '{' {
+			return string(obj), nil
+		}
 	}
-	return raw[start : end+1], nil
+	return "", fmt.Errorf("no valid JSON object found in output")
 }
 
 // ErrorDeduplicator tracks repeating consecutive execution errors to prevent token bloat.
@@ -61,4 +70,10 @@ func (d *ErrorDeduplicator) Process(cleanedOutput string) string {
 	d.lastError = cleanedOutput
 	d.count = 1
 	return cleanedOutput
+}
+
+// Reset clears the dedup state so a successful observation breaks the repeat run.
+func (d *ErrorDeduplicator) Reset() {
+	d.lastError = ""
+	d.count = 0
 }

@@ -3,6 +3,7 @@ package sanitizer
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestStripANSI(t *testing.T) {
@@ -107,6 +108,31 @@ func TestExtractJSON(t *testing.T) {
 		if _, err := ExtractJSON(inv); err == nil {
 			t.Errorf("expected error for invalid input %q, got nil", inv)
 		}
+	}
+}
+
+func TestTruncateHeadTailKeepsRunesIntact(t *testing.T) {
+	input := strings.Repeat("é", 10)
+	got := TruncateHeadTail(input, 3, 4)
+	if !utf8.ValidString(got) {
+		t.Errorf("hasil truncate bukan UTF-8 valid: %q", got)
+	}
+	if !strings.HasPrefix(got, "ééé") || !strings.HasSuffix(got, "éééé") {
+		t.Errorf("prefix/suffix rune salah: %q", got)
+	}
+	if !strings.Contains(got, "(3 chars omitted)") {
+		t.Errorf("hitungan char harus per rune, dapat %q", got)
+	}
+}
+
+func TestExtractJSONIgnoresTrailingBraceAndBrokenObject(t *testing.T) {
+	raw := "prosa {rusak} lalu {\"thought\":\"ok\",\"action\":\"final_answer\",\"input\":\"x\"} penutup }"
+	got, err := ExtractJSON(raw)
+	if err != nil {
+		t.Fatalf("ExtractJSON gagal: %v", err)
+	}
+	if got != `{"thought":"ok","action":"final_answer","input":"x"}` {
+		t.Errorf("objek salah: %q", got)
 	}
 }
 

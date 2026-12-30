@@ -88,17 +88,18 @@ func (r *Runner) RunWorker(ctx context.Context, taskInstruction string) (string,
 			return "", err
 		}
 		if resp.Action == types.ActionReportDone {
-			return resp.Input, nil
+			return sanitizer.CleanToolOutput(resp.Input, headLen, tailLen), nil
 		}
 
 		output, execErr := r.Tools.Execute(resp.Action, resp.Input)
 		observation := ""
 		if execErr != nil {
-			observation = execErr.Error()
+			// Only errors are deduplicated; identical successful output stays intact.
+			observation = dedup.Process(execErr.Error())
 		} else {
 			observation = sanitizer.CleanToolOutput(output, headLen, tailLen)
+			dedup.Reset()
 		}
-		observation = dedup.Process(observation)
 
 		assistantJSON, err := json.Marshal(resp)
 		if err != nil {

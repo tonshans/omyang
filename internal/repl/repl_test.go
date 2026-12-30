@@ -391,6 +391,26 @@ func TestBtwDoesNotTouchMacroMemory(t *testing.T) {
 	}
 }
 
+func TestPlanResultBecomesApprovedPlanInWork(t *testing.T) {
+	eng := &mockEngine{}
+	eng.handler = func(_ int, _ engineCall) (*types.AgentResponse, error) {
+		return &types.AgentResponse{
+			Thought: "Rencana sudah lengkap dan siap dieksekusi.",
+			Action:  types.ActionFinalAnswer,
+			Input:   "RENCANA_DISETUJUI",
+		}, nil
+	}
+	s, _ := newTestSession(t, testConfig(t), eng)
+	s.HandleCommand("/plan")
+	if _, err := s.RunTurn(context.Background(), "buat rencana"); err != nil {
+		t.Fatalf("RunTurn /plan gagal: %v", err)
+	}
+	s.HandleCommand("/work")
+	if !strings.Contains(s.BuildSystemPrompt(), "RENCANA_DISETUJUI") {
+		t.Errorf("hasil /plan harus masuk ke prompt /work, dapat:\n%s", s.BuildSystemPrompt())
+	}
+}
+
 func TestResumeCorruptStateIsolated(t *testing.T) {
 	cfg := testConfig(t)
 	s, _ := newTestSession(t, cfg, &mockEngine{})

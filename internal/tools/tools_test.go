@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -216,11 +218,14 @@ func TestExecuteBash_CopilotConfirmRuns(t *testing.T) {
 }
 
 func TestExecuteBash_Timeout(t *testing.T) {
-	ex, _ := newTestExecutor(t)
+	ex, workspace := newTestExecutor(t)
 	ex.Timeout = 100 * time.Millisecond
 
+	// Write the background child's pid so the test can verify it is killed too.
+	pidFile := filepath.Join(workspace, "child.pid")
+	command := "sleep 5 & echo $! > child.pid; wait"
 	start := time.Now()
-	_, err := ex.Execute(types.ActionBash, "sleep 5")
+	_, err := ex.Execute(types.ActionBash, command)
 	elapsed := time.Since(start)
 
 	if err == nil {
@@ -231,6 +236,34 @@ func TestExecuteBash_Timeout(t *testing.T) {
 	}
 	if elapsed > 3*time.Second {
 		t.Errorf("bash timeout did not stop process in time: %s", elapsed)
+	}
+
+	rawPid, readErr := os.ReadFile(pidFile)
+	if readErr != nil {
+		t.Fatalf("gagal membaca pid anak: %v", readErr)
+	}
+	pid, convErr := strconv.Atoi(strings.TrimSpace(string(rawPid)))
+	if convErr != nil {
+		t.Fatalf("pid tidak valid %q: %v", rawPid, convErr)
+	}
+	deadline := time.Now().Add(time.Second)
+	for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if syscall.Kill(pid, 0) == nil {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("anak proses %d masih hidup setelah timeout", pid)
+	}
+}
+
+func TestExecuteWriteCreatesParentDirectory(t *testing.T) {
+	ex, workspace := newTestExecutor(t)
+	if _, err := ex.Execute(types.ActionWrite, "a/b/c.txt\nisi"); err != nil {
+		t.Fatalf("write bersarang gagal: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(workspace, "a", "b", "c.txt"))
+	if err != nil || string(got) != "isi" {
+		t.Errorf("isi file bersarang = %q, err=%v", got, err)
 	}
 }
 

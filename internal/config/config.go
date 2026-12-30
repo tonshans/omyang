@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -34,15 +35,14 @@ type Config struct {
 }
 
 type EngineSettings struct {
-	ActiveEngine    string `json:"active_engine"`     // "local" atau "cloud"
-	LlamaServerBin  string `json:"llama_server_bin"`  // Default: "llama-server"
-	LocalModelPath  string `json:"local_model_path"`  // Default: "auto"
-	LocalHost       string `json:"local_host"`        // Default: "127.0.0.1"
-	LocalPort       int    `json:"local_port"`        // Default: 8080
-	PromptCachePath string `json:"prompt_cache_path"` // Default: "./.omyang.prompt.cache"
-	CloudAPIKey     string `json:"cloud_api_key"`     // Default: "YOUR_GEMINI_API_KEY_HERE"
-	CloudModel      string `json:"cloud_model"`       // Default: "gemini-2.5-flash"
-	TimeoutSeconds  int    `json:"timeout_seconds"`   // Default: 30
+	ActiveEngine   string `json:"active_engine"`    // "local" atau "cloud"
+	LlamaServerBin string `json:"llama_server_bin"` // Default: "llama-server"
+	LocalModelPath string `json:"local_model_path"` // Default: "auto"
+	LocalHost      string `json:"local_host"`       // Default: "127.0.0.1"
+	LocalPort      int    `json:"local_port"`       // Default: 8080
+	CloudAPIKey    string `json:"cloud_api_key"`    // Default: "YOUR_GEMINI_API_KEY_HERE"
+	CloudModel     string `json:"cloud_model"`      // Default: "gemini-2.5-flash"
+	TimeoutSeconds int    `json:"timeout_seconds"`  // Default: 30
 }
 
 type MemoryManagement struct {
@@ -184,6 +184,11 @@ func Validate(cfg *Config) error {
 	if len(cfg.Security.AllowedDirectories) == 0 {
 		cfg.Security.AllowedDirectories = []string{"./workspace"}
 	}
+	for _, pattern := range cfg.Security.BlockedCommandsRegex {
+		if _, err := regexp.Compile(pattern); err != nil {
+			return fmt.Errorf("security_settings.blocked_commands_regex tidak valid %q: %w", pattern, err)
+		}
+	}
 	return nil
 }
 
@@ -213,12 +218,23 @@ func LoadRoles(rolesPath string) (map[string]types.RoleProfile, error) {
 // DiscoverLocalModel discovers a .gguf model in modelsDir or validates configuredPath.
 func DiscoverLocalModel(modelsDir string, configuredPath string) (string, error) {
 	if configuredPath != "" && configuredPath != types.AutoModelPath {
-		if _, err := os.Stat(configuredPath); err == nil {
-			return configuredPath, nil
+		if filepath.IsAbs(configuredPath) {
+			if info, err := os.Stat(configuredPath); err == nil && !info.IsDir() {
+				return configuredPath, nil
+			}
+			return "", fmt.Errorf("model file not found: %s", configuredPath)
 		}
-		relPath := filepath.Join(modelsDir, configuredPath)
-		if _, err := os.Stat(relPath); err == nil {
-			return relPath, nil
+		// Resolve against baseDir and modelsDir, not cwd: baseDir is the binary
+		// directory, which may differ from where the process was started.
+		baseDir := filepath.Dir(modelsDir)
+		for _, candidate := range []string{
+			filepath.Join(baseDir, configuredPath),
+			filepath.Join(modelsDir, configuredPath),
+			configuredPath,
+		} {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate, nil
+			}
 		}
 		return "", fmt.Errorf("model file not found: %s", configuredPath)
 	}
